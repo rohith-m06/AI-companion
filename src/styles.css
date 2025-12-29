@@ -1,4 +1,4 @@
-/* src/styles.css - Cleaned & Fixed */
+﻿/* src/styles.css - Cleaned & Fixed */
 body {
     margin: 0;
     padding: 0;
@@ -319,4 +319,69 @@ header:hover {
     z-index: 100;
     display: none;
     line-height: 1.4;
+}
+
+/* === AMBIENT SCREEN BORDER GLOW === */
+.screen-glow {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+    z-index: 9999;
+    opacity: 0;
+    transition: opacity 0.6s ease;
+}
+
+.screen-glow.active {
+    opacity: 1;
+}
+
+/* Stronger transparent border glow - ambient feel */
+.screen-glow::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    border: 4px solid transparent;
+    background: linear-gradient(90deg, 
+        rgba(102, 126, 234, 0.8), 
+        rgba(118, 75, 162, 0.8), 
+        rgba(240, 147, 251, 0.8), 
+        rgba(102, 126, 234, 0.8)
+    ) border-box;
+    -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    background-size: 300% 100%;
+    animation: ambientGlow 4s ease infinite;
+}
+
+/* Stronger outer glow for ambient effect */
+.screen-glow::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    box-shadow: 
+        inset 0 0 50px rgba(102, 126, 234, 0.35),
+        inset 0 0 100px rgba(118, 75, 162, 0.25),
+        inset 0 0 150px rgba(240, 147, 251, 0.15);
+    animation: ambientPulse 3s ease-in-out infinite;
+}
+
+@keyframes ambientGlow {
+    0%, 100% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+}
+
+@keyframes ambientPulse {
+    0%, 100% { opacity: 0.8; }
+    50% { opacity: 1; }
 }

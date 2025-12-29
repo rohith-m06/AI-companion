@@ -1,5 +1,5 @@
 // src/main.js - Electron Main Process
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer } = require('electron');
 const path = require('path');
 require('dotenv').config();
 
@@ -33,7 +33,29 @@ function createWindow() {
   // Mouse event forwarding handler
   ipcMain.on('set-ignore-mouse-events', (event, ignore, options) => {
     const win = BrowserWindow.fromWebContents(event.sender);
-    win.setIgnoreMouseEvents(ignore, { forward: true });
+    if (ignore) {
+      win.setIgnoreMouseEvents(true, { forward: true });
+    } else {
+      win.setIgnoreMouseEvents(false);
+    }
+  });
+
+  // Desktop Capturer for screen sharing - get available screens and windows
+  ipcMain.handle('get-screen-sources', async () => {
+    try {
+      const sources = await desktopCapturer.getSources({ 
+        types: ['window', 'screen'],
+        thumbnailSize: { width: 320, height: 180 }
+      });
+      return sources.map(source => ({
+        id: source.id,
+        name: source.name,
+        thumbnail: source.thumbnail.toDataURL()
+      }));
+    } catch (err) {
+      console.error('Failed to get screen sources:', err);
+      return [];
+    }
   });
 
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
@@ -133,13 +155,48 @@ ipcMain.handle('perform-action', async (event, action) => {
 
       const appMap = {
         'calculator': 'calc',
+        'calc': 'calc',
         'notepad': 'notepad',
         'vscode': 'code',
         'vs code': 'code',
         'visual studio code': 'code',
+        'code': 'code',
         'terminal': 'cmd',
+        'cmd': 'cmd',
+        'command prompt': 'cmd',
+        'powershell': 'powershell',
         'explorer': 'explorer',
-        'chrome': 'chrome'
+        'file explorer': 'explorer',
+        'files': 'explorer',
+        'chrome': 'chrome',
+        'google chrome': 'chrome',
+        'firefox': 'firefox',
+        'edge': 'msedge',
+        'microsoft edge': 'msedge',
+        'whatsapp': 'whatsapp:',
+        'spotify': 'spotify:',
+        'discord': 'discord:',
+        'slack': 'slack:',
+        'teams': 'msteams:',
+        'microsoft teams': 'msteams:',
+        'outlook': 'outlook:',
+        'mail': 'outlookmail:',
+        'settings': 'ms-settings:',
+        'control panel': 'control',
+        'task manager': 'taskmgr',
+        'paint': 'mspaint',
+        'word': 'winword',
+        'excel': 'excel',
+        'powerpoint': 'powerpnt',
+        'snipping tool': 'snippingtool',
+        'photos': 'ms-photos:',
+        'camera': 'microsoft.windows.camera:',
+        'store': 'ms-windows-store:',
+        'xbox': 'xbox:',
+        'clock': 'ms-clock:',
+        'weather': 'bingweather:',
+        'maps': 'bingmaps:',
+        'calendar': 'outlookcal:'
       };
 
       if (appMap[appName]) {

@@ -1,5 +1,6 @@
 const { spawn } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 
 let pythonProcess = null;
 
@@ -7,7 +8,26 @@ function startPythonBridge() {
     if (pythonProcess) return;
 
     const scriptPath = path.join(__dirname, 'input_bridge.py');
-    pythonProcess = spawn('python', [scriptPath]); // Assumes 'python' is in PATH
+    
+    // Try .venv first, then venv, then system python
+    let pythonExe;
+    const venvPath = path.join(__dirname, '../../.venv/Scripts/python.exe');
+    const venvPath2 = path.join(__dirname, '../../venv/Scripts/python.exe');
+    
+    if (process.platform === 'win32') {
+        if (fs.existsSync(venvPath)) {
+            pythonExe = venvPath;
+        } else if (fs.existsSync(venvPath2)) {
+            pythonExe = venvPath2;
+        } else {
+            pythonExe = 'python'; // Fall back to system Python
+        }
+    } else {
+        const unixVenv = path.join(__dirname, '../../.venv/bin/python');
+        pythonExe = fs.existsSync(unixVenv) ? unixVenv : 'python';
+    }
+
+    pythonProcess = spawn(pythonExe, [scriptPath]);
 
     pythonProcess.stdout.on('data', (data) => {
         // console.log('Python Input Bridge:', data.toString());

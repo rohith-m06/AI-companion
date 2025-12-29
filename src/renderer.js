@@ -1,5 +1,5 @@
-// src/renderer.js - Phase 3 (Transparent Overlay + Automation)
 const { ipcRenderer } = require('electron');
+const GeminiLiveService = require('./services/GeminiLiveService');
 
 let isGameMode = false;
 const btnGameMode = document.getElementById('btn-game-mode');
@@ -25,6 +25,203 @@ if (btnGameMode) {
         ipcRenderer.send('set-ignore-mouse-events', true, { forward: true });
     });
 }
+
+// ========== SCREEN SHARE BUTTON HANDLER ==========
+const btnScreenShare = document.getElementById('btn-screen-share');
+let isScreenSharing = false;
+
+/**
+ * Create a screen/window picker overlay
+ */
+async function showScreenPicker() {
+    // Get available screen sources from main process
+    const sources = await ipcRenderer.invoke('get-screen-sources');
+    
+    if (!sources || sources.length === 0) {
+        showBubble("❌ No screens available to share");
+        return null;
+    }
+
+    return new Promise((resolve) => {
+        // Create overlay
+        const overlay = document.createElement('div');
+        overlay.id = 'screen-picker-overlay';
+        overlay.style.cssText = `
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            z-index: 100000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto;
+        `;
+
+        // Enable mouse events on overlay
+        overlay.addEventListener('mouseenter', () => {
+            ipcRenderer.send('set-ignore-mouse-events', false);
+        });
+
+        // Title
+        const title = document.createElement('h2');
+        title.textContent = '📺 Select Screen or Window to Share';
+        title.style.cssText = 'color: white; margin-bottom: 20px; font-family: sans-serif;';
+        overlay.appendChild(title);
+
+        // Subtitle
+        const subtitle = document.createElement('p');
+        subtitle.textContent = 'The AI will analyze this screen and answer your questions about it';
+        subtitle.style.cssText = 'color: #9ca3af; margin-bottom: 30px; font-family: sans-serif;';
+        overlay.appendChild(subtitle);
+
+        // Sources container
+        const container = document.createElement('div');
+        container.style.cssText = `
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            max-width: 900px;
+            max-height: 500px;
+            overflow-y: auto;
+            padding: 20px;
+            justify-content: center;
+        `;
+
+        // Add source cards
+        sources.forEach(source => {
+            const card = document.createElement('div');
+            card.style.cssText = `
+                background: #1f2937;
+                border: 3px solid #374151;
+                border-radius: 12px;
+                padding: 15px;
+                cursor: pointer;
+                transition: all 0.2s;
+                text-align: center;
+                width: 200px;
+            `;
+            card.onmouseenter = () => {
+                card.style.borderColor = '#6366f1';
+                card.style.transform = 'scale(1.02)';
+            };
+            card.onmouseleave = () => {
+                card.style.borderColor = '#374151';
+                card.style.transform = 'scale(1)';
+            };
+
+            const img = document.createElement('img');
+            img.src = source.thumbnail;
+            img.style.cssText = 'width: 180px; height: 100px; object-fit: contain; border-radius: 8px; background: #000;';
+
+            const name = document.createElement('div');
+            name.textContent = source.name.length > 25 ? source.name.substring(0, 25) + '...' : source.name;
+            name.style.cssText = 'color: white; margin-top: 10px; font-size: 13px; font-family: sans-serif;';
+
+            card.appendChild(img);
+            card.appendChild(name);
+
+            card.onclick = () => {
+                document.body.removeChild(overlay);
+                ipcRenderer.send('set-ignore-mouse-events', true, { forward: true });
+                resolve(source);
+            };
+
+            container.appendChild(card);
+        });
+
+        overlay.appendChild(container);
+
+        // Cancel button
+        const cancelBtn = document.createElement('button');
+        cancelBtn.textContent = '✖ Cancel';
+        cancelBtn.style.cssText = `
+            margin-top: 25px;
+            padding: 12px 40px;
+            background: #ef4444;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 15px;
+            font-weight: bold;
+        `;
+        cancelBtn.onmouseenter = () => cancelBtn.style.background = '#dc2626';
+        cancelBtn.onmouseleave = () => cancelBtn.style.background = '#ef4444';
+        cancelBtn.onclick = () => {
+            document.body.removeChild(overlay);
+            ipcRenderer.send('set-ignore-mouse-events', true, { forward: true });
+            resolve(null);
+        };
+        overlay.appendChild(cancelBtn);
+
+        document.body.appendChild(overlay);
+    });
+}
+
+if (btnScreenShare) {
+    btnScreenShare.addEventListener('click', async () => {
+        if (!liveService) {
+            showBubble("❌ AI service not ready. Please wait...");
+            return;
+        }
+
+        if (!isScreenSharing) {
+            // Show screen picker
+            const selectedSource = await showScreenPicker();
+            
+            if (!selectedSource) {
+                return; // User cancelled
+            }
+
+            // Start screen sharing
+            const success = await liveService.startScreenShare(selectedSource.id);
+            
+            if (success) {
+                isScreenSharing = true;
+                btnScreenShare.style.background = '#22c55e'; // Green when active
+                btnScreenShare.innerHTML = '<i class="fas fa-stop"></i>';
+                btnScreenShare.title = "Stop Screen Share";
+                showBubble(`📺 Sharing: ${selectedSource.name}`);
+                logToScreen(`📺 Screen sharing started: ${selectedSource.name}`);
+
+                // Handle when screen share ends (e.g., user closed shared window)
+                liveService.onScreenShareEnd = () => {
+                    isScreenSharing = false;
+                    btnScreenShare.style.background = '#6366f1';
+                    btnScreenShare.innerHTML = '<i class="fas fa-desktop"></i>';
+                    btnScreenShare.title = "Share Screen with AI";
+                    showBubble("📺 Screen sharing ended");
+                    logToScreen("📺 Screen sharing ended");
+                };
+            } else {
+                showBubble("❌ Failed to start screen sharing");
+                logToScreen("❌ Screen share failed");
+            }
+        } else {
+            // Stop screen sharing
+            liveService.stopScreenShare();
+            isScreenSharing = false;
+            btnScreenShare.style.background = '#6366f1';
+            btnScreenShare.innerHTML = '<i class="fas fa-desktop"></i>';
+            btnScreenShare.title = "Share Screen with AI";
+            showBubble("📺 Screen sharing stopped");
+            logToScreen("📺 Screen sharing stopped");
+        }
+    });
+
+    // Mouse hover handling for the button
+    btnScreenShare.addEventListener('mouseenter', () => {
+        ipcRenderer.send('set-ignore-mouse-events', false);
+    });
+    btnScreenShare.addEventListener('mouseleave', () => {
+        ipcRenderer.send('set-ignore-mouse-events', true, { forward: true });
+    });
+}
+
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 // --- Configuration ---
@@ -40,16 +237,212 @@ let voiceId = null;
 let geminiKey = null;
 let elevenKey = null;
 let roamMode = 'FULL'; // FULL, BOTTOM, NONE
+let isLiveMode = true; // Default to Live Mode
+let liveService = null;
+let speechRecognition = null;
+
+// ========== USER SPEECH RECOGNITION FOR COMMANDS ==========
+// Known apps mapping
+const knownApps = {
+    'notepad': 'notepad', 'calculator': 'calc', 'calc': 'calc',
+    'whatsapp': 'whatsapp', 'chrome': 'chrome', 'google chrome': 'chrome',
+    'firefox': 'firefox', 'edge': 'edge', 'microsoft edge': 'edge',
+    'vscode': 'vscode', 'vs code': 'vscode', 'visual studio code': 'vscode',
+    'code': 'vscode', 'terminal': 'terminal', 'cmd': 'terminal',
+    'command prompt': 'terminal', 'powershell': 'powershell',
+    'explorer': 'explorer', 'file explorer': 'explorer', 'files': 'explorer',
+    'spotify': 'spotify', 'discord': 'discord', 'slack': 'slack',
+    'teams': 'teams', 'outlook': 'outlook', 'word': 'word',
+    'excel': 'excel', 'powerpoint': 'powerpoint', 'paint': 'paint',
+    'settings': 'settings', 'task manager': 'taskmgr'
+};
+
+// Known websites
+const knownWebsites = {
+    'youtube': 'https://youtube.com', 'google': 'https://google.com',
+    'facebook': 'https://facebook.com', 'twitter': 'https://twitter.com',
+    'x': 'https://x.com', 'instagram': 'https://instagram.com',
+    'reddit': 'https://reddit.com', 'github': 'https://github.com',
+    'linkedin': 'https://linkedin.com', 'amazon': 'https://amazon.com',
+    'netflix': 'https://netflix.com', 'twitch': 'https://twitch.tv',
+    'wikipedia': 'https://wikipedia.org', 'chatgpt': 'https://chat.openai.com',
+    'gmail': 'https://mail.google.com', 'drive': 'https://drive.google.com'
+};
+
+let lastCommandTime = 0;
+
+function startUserSpeechRecognition() {
+    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+        console.log("⚠️ Speech Recognition not supported");
+        return;
+    }
+    
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    speechRecognition = new SpeechRecognition();
+    speechRecognition.continuous = true;
+    speechRecognition.interimResults = false;
+    speechRecognition.lang = 'en-US';
+    
+    speechRecognition.onresult = (event) => {
+        const last = event.results.length - 1;
+        const transcript = event.results[last][0].transcript.toLowerCase().trim();
+        console.log("🎤 User said:", transcript);
+        
+        // Debounce - prevent duplicate commands
+        const now = Date.now();
+        if (now - lastCommandTime < 2000) return;
+        
+        processUserCommand(transcript);
+    };
+    
+    speechRecognition.onerror = (event) => {
+        console.log("Speech recognition error:", event.error);
+        // Restart on error (except for 'aborted')
+        if (event.error !== 'aborted' && isListening) {
+            setTimeout(() => {
+                if (isListening && speechRecognition) {
+                    try { speechRecognition.start(); } catch(e) {}
+                }
+            }, 1000);
+        }
+    };
+    
+    speechRecognition.onend = () => {
+        // Restart if still listening
+        if (isListening) {
+            setTimeout(() => {
+                if (isListening && speechRecognition) {
+                    try { speechRecognition.start(); } catch(e) {}
+                }
+            }, 500);
+        }
+    };
+    
+    try {
+        speechRecognition.start();
+        console.log("🎤 User speech recognition started");
+    } catch(e) {
+        console.error("Failed to start speech recognition:", e);
+    }
+}
+
+function stopUserSpeechRecognition() {
+    if (speechRecognition) {
+        try { speechRecognition.stop(); } catch(e) {}
+        speechRecognition = null;
+        console.log("🎤 User speech recognition stopped");
+    }
+}
+
+async function processUserCommand(text) {
+    const lowerText = text.toLowerCase();
+    
+    // --- CHECK FOR "OPEN" COMMANDS ---
+    const openMatch = lowerText.match(/(?:open|launch|start)\s+(.+)/i);
+    if (openMatch) {
+        const target = openMatch[1].trim()
+            .replace(/\s*(app|application|program|please|for me|now)$/gi, '')
+            .trim();
+        
+        console.log("🎯 Open command detected, target:", target);
+        
+        // Check if it's a known website
+        for (const [siteName, siteUrl] of Object.entries(knownWebsites)) {
+            if (target.includes(siteName)) {
+                console.log(`🌐 Opening website: ${siteName}`);
+                logToScreen(`🌐 Opening: ${siteName}`);
+                lastCommandTime = Date.now();
+                try {
+                    await ipcRenderer.invoke('perform-action', { type: 'open', url: siteUrl });
+                } catch (err) { console.error("Failed:", err); }
+                return;
+            }
+        }
+        
+        // Check if it's a known app
+        for (const [appName, appCmd] of Object.entries(knownApps)) {
+            if (target.includes(appName)) {
+                console.log(`📱 Opening app: ${appName}`);
+                logToScreen(`📱 Opening: ${appName}`);
+                lastCommandTime = Date.now();
+                try {
+                    await ipcRenderer.invoke('perform-action', { type: 'app', app: appCmd });
+                } catch (err) { console.error("Failed:", err); }
+                return;
+            }
+        }
+        
+        // Try opening as generic app
+        if (target.length > 1 && target.length < 30) {
+            console.log(`🚀 Opening generic: ${target}`);
+            logToScreen(`📱 Opening: ${target}`);
+            lastCommandTime = Date.now();
+            try {
+                await ipcRenderer.invoke('perform-action', { type: 'app', app: target });
+            } catch (err) { console.error("Failed:", err); }
+            return;
+        }
+    }
+    
+    // --- CHECK FOR "SEARCH" COMMANDS ---
+    const searchMatch = lowerText.match(/(?:search|search for|google|look up)\s+(.+)/i);
+    if (searchMatch) {
+        const query = searchMatch[1].trim()
+            .replace(/\s*(please|for me|now|on google|on the internet)$/gi, '')
+            .trim();
+        
+        if (query.length > 1) {
+            console.log(`🔍 Searching: ${query}`);
+            logToScreen(`🔍 Searching: ${query}`);
+            lastCommandTime = Date.now();
+            try {
+                await ipcRenderer.invoke('perform-action', { type: 'search', query: query });
+            } catch (err) { console.error("Failed:", err); }
+            return;
+        }
+    }
+    
+    // --- CHECK FOR "GO TO" WEBSITE COMMANDS ---
+    const gotoMatch = lowerText.match(/(?:go to|navigate to|visit)\s+(.+)/i);
+    if (gotoMatch) {
+        let site = gotoMatch[1].trim().replace(/\s*(please|now)$/gi, '').trim();
+        
+        // Check known websites
+        for (const [siteName, siteUrl] of Object.entries(knownWebsites)) {
+            if (site.includes(siteName)) {
+                console.log(`🌐 Going to: ${siteName}`);
+                logToScreen(`🌐 Opening: ${siteName}`);
+                lastCommandTime = Date.now();
+                try {
+                    await ipcRenderer.invoke('perform-action', { type: 'open', url: siteUrl });
+                } catch (err) { console.error("Failed:", err); }
+                return;
+            }
+        }
+        
+        // Try as URL
+        if (!site.includes(' ') || site.includes('.')) {
+            if (!site.startsWith('http')) site = 'https://' + site;
+            if (!site.includes('.')) site += '.com';
+            console.log(`🌐 Opening URL: ${site}`);
+            logToScreen(`🌐 Opening: ${site}`);
+            lastCommandTime = Date.now();
+            try {
+                await ipcRenderer.invoke('perform-action', { type: 'open', url: site });
+            } catch (err) { console.error("Failed:", err); }
+        }
+    }
+}
 
 // Helper to log to screen
 function logToScreen(msg) {
     console.log(msg);
     const overlay = document.getElementById('debug-overlay');
     if (overlay) {
-        overlay.style.display = 'block'; // Ensure visible logic
+        overlay.style.display = 'block';
         const div = document.createElement('div');
         div.textContent = `> ${msg}`;
-        div.style.background = "rgba(0,0,0,0.7)"; // background only on text line
+        div.style.background = "rgba(0,0,0,0.7)";
         div.style.marginBottom = "2px";
         div.style.padding = "2px 5px";
         div.style.borderRadius = "4px";
@@ -75,6 +468,370 @@ document.addEventListener('DOMContentLoaded', async () => {
         elevenKey = await ipcRenderer.invoke('get-env', 'ELEVENLABS_API_KEY');
         voiceId = await ipcRenderer.invoke('get-env', 'ELEVENLABS_VOICE_ID');
         logToScreen(`✅ Keys Loaded.`);
+
+        // Initialize Live Service
+        liveService = new GeminiLiveService(geminiKey);
+        
+        liveService.onAudioData = (pcm) => {
+            if (actors.human) {
+                actors.human.isTalking = true;
+                actors.human.state = 'TALK';
+                // Reset talking state after a brief delay if no more audio
+                clearTimeout(window.talkTimeout);
+                window.talkTimeout = setTimeout(() => {
+                    actors.human.isTalking = false;
+                    actors.human.state = 'IDLE';
+                }, 500);
+            }
+        };
+        
+        // Don't show AI's internal thinking/instructions - native audio model 
+        // returns thinking process, not actual speech text. Hide the bubble.
+        liveService.onTextData = (text) => {
+            // Just log for debugging, don't show in bubble
+            console.log('AI (hidden):', text);
+            
+            // Detect action commands in AI's response and execute them
+            detectAndExecuteAction(text);
+        };
+        
+        liveService.onStatus = (status) => {
+            logToScreen(`🌐 Live Status: ${status}`);
+            // Show brief status in bubble
+            if (status === "connected") {
+                showBubble("🔗 Connected!");
+                setTimeout(() => showBubble("🎤 Listening..."), 1000);
+            } else if (status === "ready") {
+                showBubble("🎤 Listening...");
+            }
+        };
+        
+        // Known apps mapping - clean names to actual commands
+        const knownApps = {
+            'notepad': 'notepad',
+            'calculator': 'calc',
+            'calc': 'calc',
+            'whatsapp': 'whatsapp',
+            'chrome': 'chrome',
+            'google chrome': 'chrome',
+            'firefox': 'firefox',
+            'edge': 'edge',
+            'microsoft edge': 'edge',
+            'vscode': 'vscode',
+            'vs code': 'vscode',
+            'visual studio code': 'vscode',
+            'code': 'vscode',
+            'terminal': 'terminal',
+            'cmd': 'terminal',
+            'command prompt': 'terminal',
+            'powershell': 'powershell',
+            'explorer': 'explorer',
+            'file explorer': 'explorer',
+            'files': 'explorer',
+            'spotify': 'spotify',
+            'discord': 'discord',
+            'slack': 'slack',
+            'teams': 'teams',
+            'outlook': 'outlook',
+            'word': 'word',
+            'excel': 'excel',
+            'powerpoint': 'powerpoint',
+            'paint': 'paint',
+            'settings': 'settings',
+            'task manager': 'taskmgr',
+            'snipping tool': 'snippingtool'
+        };
+        
+        // Known websites - direct URL mapping
+        const knownWebsites = {
+            'youtube': 'https://youtube.com',
+            'google': 'https://google.com',
+            'facebook': 'https://facebook.com',
+            'twitter': 'https://twitter.com',
+            'x': 'https://x.com',
+            'instagram': 'https://instagram.com',
+            'reddit': 'https://reddit.com',
+            'github': 'https://github.com',
+            'linkedin': 'https://linkedin.com',
+            'amazon': 'https://amazon.com',
+            'netflix': 'https://netflix.com',
+            'spotify': 'https://open.spotify.com',
+            'twitch': 'https://twitch.tv',
+            'wikipedia': 'https://wikipedia.org',
+            'stackoverflow': 'https://stackoverflow.com',
+            'chatgpt': 'https://chat.openai.com',
+            'gmail': 'https://mail.google.com',
+            'drive': 'https://drive.google.com',
+            'maps': 'https://maps.google.com'
+        };
+        
+        // Track if action was already executed to prevent duplicates
+        let lastActionTime = 0;
+        let lastActionText = '';
+        
+        // Detect action keywords in AI's speech and execute them
+        async function detectAndExecuteAction(text) {
+            if (!text) return;
+            
+            // Debounce - prevent duplicate actions within 3 seconds
+            const now = Date.now();
+            if (now - lastActionTime < 3000 && text.includes(lastActionText)) {
+                console.log("⏳ Skipping duplicate action");
+                return;
+            }
+            
+            const lowerText = text.toLowerCase();
+            console.log("🔍 Checking for actions in:", lowerText);
+            
+            // Words to remove from app/site names
+            const suffixWords = ['application', 'app', 'program', 'software', 'website', 'site', 'page', 'for you', 'now', 'right now'];
+            
+            // Clean extracted name by removing suffix words
+            function cleanName(name) {
+                let cleaned = name.toLowerCase().trim();
+                for (const suffix of suffixWords) {
+                    cleaned = cleaned.replace(new RegExp('\\s+' + suffix + '$', 'i'), '');
+                    cleaned = cleaned.replace(new RegExp('^' + suffix + '\\s+', 'i'), '');
+                }
+                return cleaned.trim();
+            }
+            
+            // --- CHECK FOR WEBSITES FIRST (YouTube, Google, etc.) ---
+            for (const [siteName, siteUrl] of Object.entries(knownWebsites)) {
+                // Check if the text mentions this website
+                const sitePatterns = [
+                    new RegExp(`(?:open|opening|go to|going to|navigate|navigating)\\s+(?:the\\s+)?${siteName}`, 'i'),
+                    new RegExp(`${siteName}\\s+(?:website|site|page)?`, 'i'),
+                    new RegExp(`(?:here'?s?|launching)\\s+${siteName}`, 'i')
+                ];
+                
+                for (const pattern of sitePatterns) {
+                    if (pattern.test(lowerText)) {
+                        console.log(`🌐 Detected website: ${siteName} → ${siteUrl}`);
+                        logToScreen(`🌐 Opening: ${siteName}`);
+                        showBubble(`Opening ${siteName}...`);
+                        
+                        lastActionTime = now;
+                        lastActionText = siteName;
+                        
+                        try {
+                            await ipcRenderer.invoke('perform-action', { 
+                                type: 'open', 
+                                url: siteUrl 
+                            });
+                        } catch (err) {
+                            console.error("Failed to open website:", err);
+                        }
+                        return;
+                    }
+                }
+            }
+            
+            // --- CHECK FOR KNOWN APPS ---
+            for (const [appName, appCmd] of Object.entries(knownApps)) {
+                // Check if the text mentions this app
+                const appPatterns = [
+                    new RegExp(`(?:open|opening|launch|launching|start|starting)\\s+(?:the\\s+)?${appName}(?:\\s+(?:app|application))?`, 'i'),
+                    new RegExp(`(?:here'?s?|launching)\\s+${appName}`, 'i'),
+                    new RegExp(`${appName}\\s+(?:is\\s+)?(?:open|launch|start)`, 'i')
+                ];
+                
+                for (const pattern of appPatterns) {
+                    if (pattern.test(lowerText)) {
+                        console.log(`📱 Detected app: ${appName} → ${appCmd}`);
+                        logToScreen(`📱 Opening: ${appName}`);
+                        showBubble(`Opening ${appName}...`);
+                        
+                        lastActionTime = now;
+                        lastActionText = appName;
+                        
+                        try {
+                            await ipcRenderer.invoke('perform-action', { 
+                                type: 'app', 
+                                app: appCmd 
+                            });
+                        } catch (err) {
+                            console.error("Failed to open app:", err);
+                        }
+                        return;
+                    }
+                }
+            }
+            
+            // --- GENERIC APP DETECTION (fallback) ---
+            const openPatterns = [
+                /(?:opening|open|launch|launching|starting|start)\s+(?:the\s+)?([a-zA-Z]+)/i,
+                /(?:i'll|i will|let me)\s+open\s+(?:the\s+)?([a-zA-Z]+)/i
+            ];
+            
+            for (const pattern of openPatterns) {
+                const match = lowerText.match(pattern);
+                if (match) {
+                    let appName = cleanName(match[1]);
+                    
+                    // Skip common non-app words
+                    const skipWords = ['it', 'that', 'this', 'up', 'the', 'a', 'an', 'now', 'for', 'you', 'your', 'my', 'some', 'one'];
+                    if (skipWords.includes(appName) || appName.length < 2) continue;
+                    
+                    console.log(`🚀 Generic app detected: ${appName}`);
+                    logToScreen(`📱 Opening: ${appName}`);
+                    showBubble(`Opening ${appName}...`);
+                    
+                    lastActionTime = now;
+                    lastActionText = appName;
+                    
+                    try {
+                        await ipcRenderer.invoke('perform-action', { 
+                            type: 'app', 
+                            app: appName 
+                        });
+                    } catch (err) {
+                        console.error("Failed to open app:", err);
+                    }
+                    return;
+                }
+            }
+            
+            // --- WEB SEARCH DETECTION ---
+            const searchPatterns = [
+                /(?:searching|search|looking up|googling|let me search)\s+(?:for\s+)?["']?(.+?)["']?(?:\s+for you|\s+now|\s+on|\.|$)/i,
+                /(?:i'll|let me)\s+(?:google|search|look up)\s+["']?(.+?)["']?/i,
+                /(?:here are|showing)\s+(?:the\s+)?(?:results|search)\s+(?:for\s+)?["']?(.+?)["']?/i
+            ];
+            
+            for (const pattern of searchPatterns) {
+                const match = lowerText.match(pattern);
+                if (match) {
+                    let query = match[1].trim();
+                    // Clean up the query
+                    query = query.replace(/\s+(for you|now|please|right now)$/i, '').trim();
+                    
+                    if (query.length > 2 && query.length < 100) {
+                        console.log(`🔍 Detected search: ${query}`);
+                        logToScreen(`🔍 Searching: ${query}`);
+                        showBubble(`Searching: ${query}`);
+                        
+                        lastActionTime = now;
+                        lastActionText = query;
+                        
+                        try {
+                            await ipcRenderer.invoke('perform-action', { 
+                                type: 'search', 
+                                query: query 
+                            });
+                        } catch (err) {
+                            console.error("Failed to search:", err);
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Handle tool/function calls from Gemini Live (kept for compatibility)
+        liveService.onToolCall = async (toolCall) => {
+            console.log("🔧 Raw toolCall received:", JSON.stringify(toolCall, null, 2));
+            
+            if (!toolCall) {
+                console.error("❌ toolCall is undefined or null");
+                return;
+            }
+            
+            const functionName = toolCall.name;
+            const args = toolCall.args || {};
+            
+            if (!functionName) {
+                console.error("❌ Function name is undefined. ToolCall:", toolCall);
+                logToScreen(`❌ Tool: undefined`);
+                return;
+            }
+            
+            logToScreen(`🛠️ Tool: ${functionName}`);
+            console.log("Tool Call Args:", args);
+            
+            let result = "Done";
+            
+            try {
+                switch (functionName) {
+                    case "open_application":
+                        const appName = args.app_name || args.appName || args.application;
+                        if (!appName) {
+                            console.error("❌ App name not found in args:", args);
+                            result = "Error: No app name provided";
+                            break;
+                        }
+                        logToScreen(`📱 Opening: ${appName}`);
+                        showBubble(`Opening ${appName}...`);
+                        result = await ipcRenderer.invoke('perform-action', { 
+                            type: 'app', 
+                            app: appName 
+                        });
+                        break;
+                        
+                    case "search_browser":
+                        const query = args.query;
+                        logToScreen(`🔍 Searching: ${query}`);
+                        showBubble(`Searching: ${query}`);
+                        result = await ipcRenderer.invoke('perform-action', { 
+                            type: 'search', 
+                            query: query 
+                        });
+                        break;
+                        
+                    case "open_website":
+                        let url = args.url;
+                        // Add https if not present
+                        if (!url.startsWith('http')) {
+                            url = 'https://' + url;
+                        }
+                        logToScreen(`🌐 Opening: ${url}`);
+                        showBubble(`Opening ${url}`);
+                        result = await ipcRenderer.invoke('perform-action', { 
+                            type: 'open', 
+                            url: url 
+                        });
+                        break;
+                        
+                    case "type_text":
+                        const text = args.text;
+                        logToScreen(`⌨️ Typing: ${text}`);
+                        result = await ipcRenderer.invoke('perform-action', { 
+                            type: 'type', 
+                            text: text 
+                        });
+                        break;
+                        
+                    case "press_key":
+                        const key = args.key;
+                        logToScreen(`🔘 Pressing: ${key}`);
+                        result = await ipcRenderer.invoke('perform-action', { 
+                            type: 'pressKey', 
+                            key: key 
+                        });
+                        break;
+                        
+                    case "run_command":
+                        const command = args.command;
+                        logToScreen(`💻 Running: ${command}`);
+                        result = await ipcRenderer.invoke('perform-action', { 
+                            type: 'shell', 
+                            command: command 
+                        });
+                        break;
+                        
+                    default:
+                        result = `Unknown function: ${functionName}`;
+                        logToScreen(`❓ Unknown: ${functionName}`);
+                }
+            } catch (error) {
+                result = `Error: ${error.message}`;
+                logToScreen(`❌ Error: ${error.message}`);
+            }
+            
+            // Send result back to AI
+            liveService.sendFunctionResponse(functionName, result);
+        };
+
     } catch (e) {
         logToScreen("❌ Key Load Failed: " + e.message);
     }
@@ -89,24 +846,55 @@ document.addEventListener('DOMContentLoaded', async () => {
         micBtn.addEventListener('mouseenter', () => setIgnoreMouseEvents(false));
         micBtn.addEventListener('mouseleave', () => setIgnoreMouseEvents(true));
 
-        // Add MODE Button
-        const modeBtn = document.createElement('button');
-        modeBtn.textContent = "MODE: FULL";
-        modeBtn.style.padding = "5px 10px";
-        modeBtn.style.marginLeft = "10px";
-        modeBtn.style.fontSize = "12px";
-        modeBtn.style.cursor = "pointer";
-        modeBtn.style.background = "rgba(0,0,0,0.5)";
-        modeBtn.style.color = "white";
-        modeBtn.style.border = "1px solid rgba(255,255,255,0.3)";
-        modeBtn.style.borderRadius = "5px";
-        modeBtn.addEventListener('click', () => {
-            cycleRoamMode(modeBtn);
+        // Add LIVE/CLASSIC Toggle Button
+        const liveToggleBtn = document.createElement('button');
+        liveToggleBtn.textContent = "LIVE: ON";
+        liveToggleBtn.style.padding = "5px 10px";
+        liveToggleBtn.style.marginLeft = "10px";
+        liveToggleBtn.style.fontSize = "12px";
+        liveToggleBtn.style.cursor = "pointer";
+        liveToggleBtn.style.background = "rgba(74, 222, 128, 0.5)"; // Greenish for Live
+        liveToggleBtn.style.color = "white";
+        liveToggleBtn.style.border = "1px solid #4ade80";
+        liveToggleBtn.style.borderRadius = "5px";
+
+        liveToggleBtn.addEventListener('click', () => {
+            isLiveMode = !isLiveMode;
+            if (isLiveMode) {
+                liveToggleBtn.textContent = "LIVE: ON";
+                liveToggleBtn.style.background = "rgba(74, 222, 128, 0.5)";
+                liveToggleBtn.style.border = "1px solid #4ade80";
+                showBubble("Switched to Live Mode 🌐");
+            } else {
+                liveToggleBtn.textContent = "LIVE: OFF";
+                liveToggleBtn.style.background = "rgba(0,0,0,0.5)";
+                liveToggleBtn.style.border = "1px solid #666";
+                showBubble("Switched to Classic Mode 🎙️");
+            }
         });
-        modeBtn.addEventListener('mouseenter', () => setIgnoreMouseEvents(false));
-        modeBtn.addEventListener('mouseleave', () => setIgnoreMouseEvents(true));
-        micBtn.parentNode.appendChild(modeBtn);
+
+        liveToggleBtn.addEventListener('mouseenter', () => setIgnoreMouseEvents(false));
+        liveToggleBtn.addEventListener('mouseleave', () => setIgnoreMouseEvents(true));
+        // Add ROAM MODE Button
+        const roamBtn = document.createElement('button');
+        roamBtn.textContent = "MODE: FULL";
+        roamBtn.style.padding = "5px 10px";
+        roamBtn.style.marginLeft = "10px";
+        roamBtn.style.fontSize = "12px";
+        roamBtn.style.cursor = "pointer";
+        roamBtn.style.background = "rgba(0,0,0,0.5)";
+        roamBtn.style.color = "white";
+        roamBtn.style.border = "1px solid rgba(255,255,255,0.3)";
+        roamBtn.style.borderRadius = "5px";
+        roamBtn.addEventListener('click', () => {
+            cycleRoamMode(roamBtn);
+        });
+        roamBtn.addEventListener('mouseenter', () => setIgnoreMouseEvents(false));
+        roamBtn.addEventListener('mouseleave', () => setIgnoreMouseEvents(true));
+        micBtn.parentNode.appendChild(liveToggleBtn);
+        micBtn.parentNode.appendChild(roamBtn);
     }
+    micBtn.parentNode.appendChild(roamBtn);
 
     if (header) {
         header.addEventListener('mouseenter', () => setIgnoreMouseEvents(false));
@@ -709,7 +1497,10 @@ function showRandomCuteThought() {
 
 // --- Audio Logic ---
 let currentAudio = null;
+let catSoundsEnabled = false; // Set to true to enable cat sounds
+
 function playRealMeow() {
+    if (!catSoundsEnabled) return; // Sounds disabled
     if (currentAudio) { currentAudio.pause(); currentAudio.currentTime = 0; }
     const file = MEOW_SOUNDS[Math.floor(Math.random() * MEOW_SOUNDS.length)];
     const audio = new Audio(`assets/${file}`);
@@ -719,6 +1510,7 @@ function playRealMeow() {
 }
 
 function playDragSound() {
+    if (!catSoundsEnabled) return; // Sounds disabled
     if (currentAudio) currentAudio.pause();
     const audio = new Audio(`assets/meow1.mp3`);
     audio.playbackRate = 1.3 + Math.random() * 0.2; audio.volume = 0.4;
@@ -756,19 +1548,49 @@ async function setupAudioRecording() {
 }
 
 function toggleListening() {
-    // [INTERRUPT] Stop speaking immediately when button is clicked
+    // [INTERRUPT] Stop speaking immediately
     stopSpeaking();
     if (actors.human) {
         actors.human.isTalking = false;
         actors.human.state = 'IDLE';
     }
 
+    const screenGlow = document.getElementById('screen-glow');
+
+    if (isLiveMode) {
+        if (!isListening) {
+            logToScreen("🚀 Starting Live Session...");
+            liveService.connect().then(() => {
+                liveService.startAudioCapture();
+                startUserSpeechRecognition(); // Start recognizing user's speech for commands
+                isListening = true;
+                document.getElementById('btn-mic').classList.add('listening');
+                if (screenGlow) screenGlow.classList.add('active');
+                showBubble("Live Mode Active 🎙️");
+            });
+        } else {
+            logToScreen("🛑 Stopping Live Session...");
+            liveService.disconnect();
+            stopUserSpeechRecognition(); // Stop speech recognition
+            isListening = false;
+            document.getElementById('btn-mic').classList.remove('listening');
+            if (screenGlow) screenGlow.classList.remove('active');
+            showBubble("Live Mode Off");
+        }
+        return;
+    }
+
     if (!mediaRecorder) { logToScreen("⚠️ Mic not ready"); return; }
     if (mediaRecorder.state === "inactive") {
         audioChunks = []; mediaRecorder.start();
         document.getElementById('btn-mic').classList.add('listening');
+        if (screenGlow) screenGlow.classList.add('active');
         showBubble("Listening... 👂"); logToScreen("🔴 Recording...");
-    } else { mediaRecorder.stop(); logToScreen("🛑 Processing..."); }
+    } else { 
+        mediaRecorder.stop(); 
+        if (screenGlow) screenGlow.classList.remove('active');
+        logToScreen("🛑 Processing..."); 
+    }
 }
 
 function blobToBase64(blob) {

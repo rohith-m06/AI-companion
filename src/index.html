@@ -10,6 +10,9 @@
 </head>
 
 <body>
+    <!-- Screen Border Glow Effect (activated when AI is listening) -->
+    <div id="screen-glow" class="screen-glow"></div>
+    
     <div class="container">
         <!-- Pixi.js Canvas Container -->
         <!-- Hybrid Character: DOM for Physics/Click, Canvas for Animation -->
@@ -30,7 +33,7 @@
             position: fixed; 
             top: 60px; 
             left: 10px; 
-            background: transparent; /* No default black box */
+            background: transparent;
             box-shadow: none;
             color: lime; 
             font-family: monospace; 
@@ -39,7 +42,7 @@
             max-width: 400px;
             max-height: 300px;
             overflow-y: hidden;
-            pointer-events: none; /* Let clicks pass through empty space */
+            pointer-events: none;
             display: flex;
             flex-direction: column;
             gap: 2px;">
@@ -55,6 +58,10 @@
         <div class="controls-area">
             <button id="btn-mic" class="mic-button" style="z-index: 9999; cursor: pointer;">
                 <i class="fas fa-microphone"></i>
+            </button>
+            <button id="btn-screen-share" class="mic-button"
+                style="z-index: 9999; cursor: pointer; background: #6366f1; margin-top: 10px;" title="Share Screen with AI">
+                <i class="fas fa-desktop"></i>
             </button>
             <button id="btn-game-mode" class="mic-button"
                 style="z-index: 9999; cursor: pointer; background: #cd5c5c; margin-top: 10px;" title="Toggle Game Mode">
